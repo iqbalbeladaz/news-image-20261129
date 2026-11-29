@@ -1,195 +1,216 @@
 #!/usr/bin/env python3
-"""Render 'The World in One Day — Sunday, 29 November 2026' as a
-1024x1024 broadsheet PNG. Pure Pillow, no network, deterministic: the
-same input always writes the same bytes. Run:  python3 generate.py
-(writes entry.png next to this file).
+"""Paint 'The World in One Day — Sunday, 29 November 2026' as one
+1024x1024 broadsheet PNG.
 
-Stories verified 29 Nov 2026 ~07:15 WIB from Reuters, BBC, CNN,
-The Guardian, USGS and CEC-based Taiwan results: Spain's snap
-election (today), Taiwan local results + nuclear referendum, the
-Manhattan Beach quake, Netanyahu–Eisenkot unity talks, Spain's
-Davis Cup final berth, and the updated Myanmar airstrike toll."""
+Everything is drawn from scratch with Pillow: no downloaded pictures,
+no network, no randomness. Running this file twice writes the same
+bytes both times. Usage: python3 generate.py (writes entry.png here).
 
-import math
-import textwrap
+The six stories were checked on the morning of 29 Nov 2026 (WIB)
+against Reuters, BBC, CNN, The Guardian, the USGS and the CEC-based
+Taiwan counts: Spain's snap election today; Taiwan's local results
+and nuclear referendum; the Manhattan Beach earthquake; the
+Netanyahu–Eisenkot unity talks; Spain's Davis Cup final berth; and
+the updated Myanmar airstrike toll."""
+
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1024, 1024
-OUT = "entry.png"
+PAGE = (1024, 1024)
+TARGET = "entry.png"
 
-# ---- palette ----
-PAPER = (246, 241, 231)
-INK = (22, 22, 22)
-NAVY = (20, 38, 74)
-NAVY_DK = (13, 26, 52)
-GOLD = (198, 148, 52)
-RED = (178, 34, 34)
-TEAL = (15, 110, 105)
-CARD = (255, 255, 255)
-GREY = (96, 96, 96)
-LINE = (205, 198, 184)
-ORANGE = (232, 116, 30)
-SPAIN_RED = (170, 21, 27)
-SPAIN_GOLD = (241, 191, 0)
+# Inks and paper tones for the broadsheet.
+BG = (246, 241, 231)
+FG = (22, 22, 22)
+MIDNIGHT = (20, 38, 74)
+BRASS = (198, 148, 52)
+CRIMSON = (178, 34, 34)
+JADE = (15, 110, 105)
+SHEET = (255, 255, 255)
+MUTED = (96, 96, 96)
+RULE = (205, 198, 184)
+FLAG_RED = (170, 21, 27)
+FLAG_YELLOW = (241, 191, 0)
+BODY_GREY = (52, 52, 52)
 
-SERIF = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
-SERIF_B = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
-SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-SANS_B = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FONT_DIR = "/usr/share/fonts/truetype/dejavu/"
+SERIF = FONT_DIR + "DejaVuSerif.ttf"
+SERIF_BOLD = FONT_DIR + "DejaVuSerif-Bold.ttf"
+SANS = FONT_DIR + "DejaVuSans.ttf"
+SANS_BOLD = FONT_DIR + "DejaVuSans-Bold.ttf"
+
+MARGIN = 24
+CONTENT_W = 976
 
 
-def font(path, size):
+def load_font(path, size):
+    """A TrueType face at the requested point size."""
     return ImageFont.truetype(path, size)
 
 
-def wrap(draw, text, fnt, max_w):
-    """Greedy word wrap measured with the real font; returns list of lines."""
-    words = text.split()
-    lines, cur = [], ""
-    for w in words:
-        trial = (cur + " " + w).strip()
-        if draw.textlength(trial, font=fnt) <= max_w:
-            cur = trial
-        else:
-            if cur:
-                lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
-    return lines
+class Broadsheet:
+    """A 1024x1024 page and the small drawing vocabulary it is built with."""
+
+    def __init__(self):
+        self.image = Image.new("RGB", PAGE, BG)
+        self.pen = ImageDraw.Draw(self.image)
+
+    def flow_text(self, text, face, max_w):
+        """Split text into lines that fit max_w, measured with the real face."""
+        out, current = [], ""
+        for word in text.split():
+            trial = (current + " " + word).strip()
+            if self.pen.textlength(trial, font=face) <= max_w:
+                current = trial
+            else:
+                if current:
+                    out.append(current)
+                current = word
+        if current:
+            out.append(current)
+        return out
+
+    def blurb(self, x, y, text, face, max_w, colour, gap=None):
+        """Draw a wrapped paragraph; hand back the y below its last line."""
+        gap = gap if gap is not None else int(face.size * 1.32)
+        for line in self.flow_text(text, face, max_w):
+            self.pen.text((x, y), line, font=face, fill=colour)
+            y += gap
+        return y
+
+    def tag(self, x, y, text, colour):
+        """A small-caps section label with a short rule beneath it."""
+        face = load_font(SANS_BOLD, 15)
+        self.pen.text((x, y), text, font=face, fill=colour)
+        width = self.pen.textlength(text, font=face)
+        self.pen.line([(x, y + 22), (x + width, y + 22)], fill=colour, width=2)
+        return y + 30
+
+    def story(self, x, y, w, h, label, accent, headline, body,
+              headline_pt=25):
+        """One white story card: accent bar, label, headline, body copy."""
+        pen = self.pen
+        pen.rounded_rectangle([x, y, x + w, y + h], radius=6, fill=SHEET,
+                              outline=RULE, width=1)
+        pen.rectangle([x, y, x + w, y + 5], fill=accent)
+        inner_x, inner_y = x + 16, y + 16
+        after_tag = self.tag(inner_x, inner_y, label, accent)
+        after_head = self.blurb(inner_x, after_tag, headline,
+                                load_font(SERIF_BOLD, headline_pt), w - 32,
+                                FG, gap=headline_pt + 8)
+        self.blurb(inner_x, after_head + 6, body, load_font(SANS, 15),
+                   w - 32, BODY_GREY, gap=20)
+
+    def save(self):
+        self.image.save(TARGET, "PNG", optimize=True)
 
 
-def para(draw, xy, text, fnt, max_w, fill, leading=None):
-    """Draw wrapped paragraph; returns y just below the last line."""
-    x, y = xy
-    leading = leading or int(fnt.size * 1.32)
-    for line in wrap(draw, text, fnt, max_w):
-        draw.text((x, y), line, font=fnt, fill=fill)
-        y += leading
-    return y
+def polling_scene(pen, x, y, w, h):
+    """A polling station in miniature: Spanish flag, ballot box, a ballot
+    slipping into the slot. Drawn with rectangles and one polygon only."""
+    pen.rectangle([x, y, x + w, y + h], fill=(250, 246, 236))
+    pen.rectangle([x, y, x + w, y + 26], fill=FLAG_RED)
+    pen.rectangle([x, y + 26, x + w, y + 52], fill=FLAG_YELLOW)
+    pen.rectangle([x, y + 52, x + w, y + 78], fill=FLAG_RED)
+    box_x, box_y, box_w, box_h = x + 78, y + 96, 144, 72
+    pen.rectangle([box_x, box_y, box_x + box_w, box_y + box_h],
+                  fill=(250, 247, 240), outline=MIDNIGHT, width=3)
+    pen.rectangle([box_x + 22, box_y + 6, box_x + box_w - 22, box_y + 12],
+                  fill=MIDNIGHT)
+    slip = [(box_x + 52, box_y - 34), (box_x + 104, box_y - 42),
+            (box_x + 110, box_y + 2), (box_x + 58, box_y + 10)]
+    pen.polygon(slip, fill=(255, 255, 255), outline=(120, 120, 120))
+    pen.line([(box_x + 60, box_y - 22), (box_x + 96, box_y - 27)],
+             fill=FLAG_RED, width=4)
+    pen.line([(box_x + 61, box_y - 12), (box_x + 94, box_y - 16)],
+             fill=MUTED, width=2)
+    pen.line([(box_x + 62, box_y - 2), (box_x + 90, box_y - 6)],
+             fill=MUTED, width=2)
+    pen.text((box_x + box_w // 2, box_y + 26), "✓ VOTA",
+             font=load_font(SANS_BOLD, 22), fill=FLAG_RED, anchor="ma")
 
 
-def kicker(draw, x, y, text, color):
-    """Small caps section label with a short rule."""
-    f = font(SANS_B, 15)
-    draw.text((x, y), text, font=f, fill=color)
-    w = draw.textlength(text, font=f)
-    draw.line([(x, y + 22), (x + w, y + 22)], fill=color, width=2)
-    return y + 30
+def build_page():
+    """Lay out the whole front page, top to bottom, and return it."""
+    page = Broadsheet()
+    pen = page.pen
 
+    # ---- masthead: navy band, gold rule, title and dateline ----
+    pen.rectangle([0, 0, 1024, 118], fill=MIDNIGHT)
+    pen.rectangle([0, 118, 1024, 122], fill=BRASS)
+    pen.text((512, 16), "THE WORLD IN ONE DAY",
+             font=load_font(SERIF_BOLD, 58), fill=(250, 247, 240), anchor="ma")
+    pen.text((512, 84),
+             "SUNDAY, 29 NOVEMBER 2026  ·  ONE PAGE, SIX STORIES, THE WHOLE DAY",
+             font=load_font(SANS_BOLD, 16), fill=BRASS, anchor="ma")
 
-def card(draw, x, y, w, h, kicker_text, color, headline, headline_size, body):
-    draw.rounded_rectangle([x, y, x + w, y + h], radius=6, fill=CARD,
-                           outline=LINE, width=1)
-    draw.rectangle([x, y, x + w, y + 5], fill=color)
-    kx, ky = x + 16, y + 16
-    kicker(draw, kx, ky, kicker_text, color)
-    hy = ky + 30
-    hy = para(draw, (kx, hy), headline, font(SERIF_B, headline_size),
-              w - 32, INK, leading=headline_size + 8)
-    para(draw, (kx, hy + 6), body, font(SANS, 15), w - 32, (52, 52, 52),
-         leading=20)
-    return y + h
+    # ---- lead story: Spain votes, with the polling scene at right ----
+    lx, ly, lw, lh = MARGIN, 138, CONTENT_W, 214
+    pen.rounded_rectangle([lx, ly, lx + lw, ly + lh], radius=6, fill=SHEET,
+                          outline=RULE, width=1)
+    pen.rectangle([lx, ly, lx + lw, ly + 5], fill=FLAG_RED)
+    polling_scene(pen, lx + lw - 316, ly + 16, 300, 182)
+    text_x = lx + 20
+    after_tag = page.tag(text_x, ly + 18, "LEAD  ·  SPAIN VOTES", FLAG_RED)
+    after_head = page.blurb(
+        text_x, after_tag,
+        "Spain votes in snap election that could end Sánchez's eight years",
+        load_font(SERIF_BOLD, 30), 620, FG, gap=36)
+    page.blurb(text_x, after_head + 6,
+               "38.6 million Spaniards choose all 350 seats in Congress; polls "
+               "run 09:00–20:00 CET. Final polls put the PP ahead, with Vox the "
+               "likely kingmaker — 176 seats for a majority.",
+               load_font(SANS, 16), 620, BODY_GREY, gap=22)
 
+    # ---- four story cards in two rows, driven by one list ----
+    cards = [
+        dict(x=24, y=368, label="TAIPEI  ·  TAIWAN DECIDES", accent=JADE,
+             headline="KMT 11, DPP 10 — and voters say yes to nuclear",
+             body="The opposition KMT keeps Taipei and New Taipei in local "
+                  "elections; the DPP flips Taichung and five more. The nuclear "
+                  "referendum passes 62% to 38%."),
+        dict(x=520, y=368, label="LOS ANGELES  ·  THE QUAKE",
+             accent=(140, 30, 60),
+             headline="Magnitude 5.0 quake rattles Los Angeles",
+             body="The strongest since 2014 strikes off Manhattan Beach at "
+                  "09:30; dozens of aftershocks follow, the largest 4.5. Ceiling "
+                  "tiles fall at LAX; no major damage reported."),
+        dict(x=24, y=560, label="JERUSALEM  ·  ISRAEL", accent=MIDNIGHT,
+             headline="Netanyahu offers rival Eisenkot first turn as PM",
+             body="In unity-government talks, the PM is reported willing to let "
+                  "the ex-military chief serve first in a rotation — but the "
+                  "talks stall over the rotation and coalition terms."),
+        dict(x=520, y=560, label="BOLOGNA  ·  DAVIS CUP",
+             accent=(110, 60, 140),
+             headline="Spain beats Britain 2–0 to reach the Davis Cup final",
+             body="Jodar beats Norrie 6–2, 7–5, then Alcaraz beats Fery 6–2, "
+                  "6–1. Spain plays for the title after a perfect Saturday in "
+                  "Bologna."),
+    ]
+    for spec in cards:
+        page.story(spec["x"], spec["y"], 480, 176, spec["label"],
+                   spec["accent"], spec["headline"], spec["body"])
 
-def main():
-    img = Image.new("RGB", (W, H), PAPER)
-    d = ImageDraw.Draw(img)
+    # ---- wide card: Myanmar, led by one big number ----
+    wy = 752
+    pen.rounded_rectangle([24, wy, 1000, wy + 104], radius=6, fill=SHEET,
+                          outline=RULE, width=1)
+    pen.rectangle([24, wy, 1000, wy + 5], fill=CRIMSON)
+    pen.text((44, wy + 28), "~60", font=load_font(SERIF_BOLD, 34),
+             fill=CRIMSON)
+    page.blurb(216, wy + 16, "MYANMAR — Three days of airstrikes kill about 60",
+               load_font(SERIF_BOLD, 24), 760, FG, gap=30)
+    page.blurb(216, wy + 50,
+               "Witnesses say the dead include 21 people at a wedding venue in "
+               "Moe Bye — five of them children — in the latest strikes on "
+               "civilian gatherings.",
+               load_font(SANS, 15), 760, BODY_GREY, gap=20)
 
-    # ================= masthead =================
-    d.rectangle([0, 0, W, 118], fill=NAVY)
-    d.rectangle([0, 118, W, 122], fill=GOLD)
-    d.text((512, 16), "THE WORLD IN ONE DAY",
-           font=font(SERIF_B, 58), fill=(250, 247, 240), anchor="ma")
-    d.text((512, 84), "SUNDAY, 29 NOVEMBER 2026  ·  ONE PAGE, SIX STORIES, THE WHOLE DAY",
-           font=font(SANS_B, 16), fill=GOLD, anchor="ma")
-
-    # ================= lead story: Spain votes =================
-    lx, ly, lw, lh = 24, 138, 976, 214
-    d.rounded_rectangle([lx, ly, lx + lw, ly + lh], radius=6, fill=CARD,
-                        outline=LINE, width=1)
-    d.rectangle([lx, ly, lx + lw, ly + 5], fill=SPAIN_RED)
-    # drawn scene panel on the right: polling station, Spanish flag,
-    # ballot box with a ballot going in
-    px, py, pw, ph = lx + lw - 316, ly + 16, 300, 182
-    d.rectangle([px, py, px + pw, py + ph], fill=(250, 246, 236))
-    # Spanish flag stripes across the top of the panel
-    d.rectangle([px, py, px + pw, py + 26], fill=SPAIN_RED)
-    d.rectangle([px, py + 26, px + pw, py + 52], fill=SPAIN_GOLD)
-    d.rectangle([px, py + 52, px + pw, py + 78], fill=SPAIN_RED)
-    # ballot box
-    bx, by, bw, bh = px + 78, py + 96, 144, 72
-    d.rectangle([bx, by, bx + bw, by + bh], fill=(250, 247, 240),
-                outline=NAVY, width=3)
-    d.rectangle([bx + 22, by + 6, bx + bw - 22, by + 12], fill=NAVY)
-    # ballot slip going into the slot, tilted
-    slip = [(bx + 52, by - 34), (bx + 104, by - 42), (bx + 110, by + 2),
-            (bx + 58, by + 10)]
-    d.polygon(slip, fill=(255, 255, 255), outline=(120, 120, 120))
-    d.line([(bx + 60, by - 22), (bx + 96, by - 27)], fill=SPAIN_RED, width=4)
-    d.line([(bx + 61, by - 12), (bx + 94, by - 16)], fill=GREY, width=2)
-    d.line([(bx + 62, by - 2), (bx + 90, by - 6)], fill=GREY, width=2)
-    # check mark on the box
-    d.text((bx + bw // 2, by + 26), "✓ VOTA", font=font(SANS_B, 22),
-           fill=SPAIN_RED, anchor="ma")
-
-    tx = lx + 20
-    kicker(d, tx, ly + 18, "LEAD  ·  SPAIN VOTES", SPAIN_RED)
-    hy = ly + 48
-    hy = para(d, (tx, hy),
-              "Spain votes in snap election that could end Sánchez's eight years",
-              font(SERIF_B, 30), 620, INK, leading=36)
-    para(d, (tx, hy + 6),
-         "38.6 million Spaniards choose all 350 seats in Congress; polls "
-         "run 09:00–20:00 CET. Final polls put the PP ahead, with Vox the "
-         "likely kingmaker — 176 seats for a majority.",
-         font(SANS, 16), 620, (52, 52, 52), leading=22)
-
-    # ================= story cards, row 1 =================
-    y1 = 368
-    card(d, 24, y1, 480, 176, "TAIPEI  ·  TAIWAN DECIDES", TEAL,
-         "KMT 11, DPP 10 — and voters say yes to nuclear", 25,
-         "The opposition KMT keeps Taipei and New Taipei in local elections; "
-         "the DPP flips Taichung and five more. The nuclear referendum "
-         "passes 62% to 38%.")
-    card(d, 520, y1, 480, 176, "LOS ANGELES  ·  THE QUAKE", (140, 30, 60),
-         "Magnitude 5.0 quake rattles Los Angeles", 25,
-         "The strongest since 2014 strikes off Manhattan Beach at 09:30; "
-         "dozens of aftershocks follow, the largest 4.5. Ceiling tiles fall "
-         "at LAX; no major damage reported.")
-
-    # ================= story cards, row 2 =================
-    y2 = 560
-    card(d, 24, y2, 480, 176, "JERUSALEM  ·  ISRAEL", NAVY,
-         "Netanyahu offers rival Eisenkot first turn as PM", 25,
-         "In unity-government talks, the PM is reported willing to let the "
-         "ex-military chief serve first in a rotation — but the talks stall "
-         "over the rotation and coalition terms.")
-    card(d, 520, y2, 480, 176, "BOLOGNA  ·  DAVIS CUP", (110, 60, 140),
-         "Spain beats Britain 2–0 to reach the Davis Cup final", 25,
-         "Jodar beats Norrie 6–2, 7–5, then Alcaraz beats Fery 6–2, 6–1. "
-         "Spain plays for the title after a perfect Saturday in Bologna.")
-
-    # ================= wide card: Myanmar =================
-    y3 = 752
-    d.rounded_rectangle([24, y3, 1000, y3 + 104], radius=6, fill=CARD,
-                        outline=LINE, width=1)
-    d.rectangle([24, y3, 1000, y3 + 5], fill=RED)
-    d.text((44, y3 + 28), "~60", font=font(SERIF_B, 34), fill=RED)
-    para(d, (216, y3 + 16),
-         "MYANMAR — Three days of airstrikes kill about 60",
-         font(SERIF_B, 24), 760, INK, leading=30)
-    para(d, (216, y3 + 50),
-         "Witnesses say the dead include 21 people at a wedding venue in "
-         "Moe Bye — five of them children — in the latest strikes on "
-         "civilian gatherings.",
-         font(SANS, 15), 760, (52, 52, 52), leading=20)
-
-    # ================= the day in numbers =================
-    y4 = 872
-    d.text((24, y4), "THE DAY IN NUMBERS", font=font(SANS_B, 15), fill=NAVY)
-    d.line([(24, y4 + 22), (1000, y4 + 22)], fill=NAVY, width=2)
-    nums = [
+    # ---- the day in numbers: six figures, six captions ----
+    ny = 872
+    pen.text((24, ny), "THE DAY IN NUMBERS",
+             font=load_font(SANS_BOLD, 15), fill=MIDNIGHT)
+    pen.line([(24, ny + 22), (1000, ny + 22)], fill=MIDNIGHT, width=2)
+    figures = [
         ("38.7M", "voters choose\nSpain's Congress"),
         ("11", "KMT posts in\nTaiwan's locals"),
         ("62%", "yes in Taiwan's\nnuclear referendum"),
@@ -197,37 +218,39 @@ def main():
         ("2–0", "Spain into the\nDavis Cup final"),
         ("~60", "killed in Myanmar\nairstrikes in 3 days"),
     ]
-    cw = 976 // 6
-    for i, (big, label) in enumerate(nums):
-        cx0 = 24 + i * cw
-        d.text((cx0 + cw // 2, y4 + 32), big, font=font(SERIF_B, 30),
-               fill=NAVY, anchor="ma")
-        for j, ln in enumerate(label.split("\n")):
-            d.text((cx0 + cw // 2, y4 + 70 + j * 16), ln,
-                   font=font(SANS, 12), fill=GREY, anchor="ma")
-        if i:
-            d.line([(cx0, y4 + 34), (cx0, y4 + 100)], fill=LINE, width=1)
+    col_w = CONTENT_W // 6
+    for idx, (big, caption) in enumerate(figures):
+        col_x = 24 + idx * col_w
+        centre = col_x + col_w // 2
+        pen.text((centre, ny + 32), big, font=load_font(SERIF_BOLD, 30),
+                 fill=MIDNIGHT, anchor="ma")
+        for j, line in enumerate(caption.split("\n")):
+            pen.text((centre, ny + 70 + j * 16), line,
+                     font=load_font(SANS, 12), fill=MUTED, anchor="ma")
+        if idx:
+            pen.line([(col_x, ny + 34), (col_x, ny + 100)], fill=RULE, width=1)
 
-    # ================= also today band =================
-    y5 = 976
-    d.rectangle([0, y5, W, y5 + 32], fill=NAVY)
-    also = ("ALSO TODAY:  Costa Rica bars UN rapporteur Albanese  •  Argentina "
-            "loses Sea Lion bid  •  UK pensions cyberattack  •  Yemen hijack "
-            "ends, crew safe  •  Hamas: Israel tried to kill al-Hayya")
-    fsize = 13
-    while fsize > 9 and d.textlength(also, font=font(SANS, fsize)) > 1000:
-        fsize -= 1
-    d.text((512, y5 + 8), also, font=font(SANS, fsize),
-           fill=(235, 238, 245), anchor="ma")
+    # ---- also-today band: one line of briefs, shrunk to fit ----
+    band_y = 976
+    pen.rectangle([0, band_y, 1024, band_y + 32], fill=MIDNIGHT)
+    briefs = ("ALSO TODAY:  Costa Rica bars UN rapporteur Albanese  •  "
+              "Argentina loses Sea Lion bid  •  UK pensions cyberattack  •  "
+              "Yemen hijack ends, crew safe  •  Hamas: Israel tried to kill "
+              "al-Hayya")
+    size = 13
+    while size > 9 and pen.textlength(briefs, font=load_font(SANS, size)) > 1000:
+        size -= 1
+    pen.text((512, band_y + 8), briefs, font=load_font(SANS, size),
+             fill=(235, 238, 245), anchor="ma")
 
-    # footer
-    d.text((512, 1010),
-           "Sources: Reuters · BBC · CNN · The Guardian · USGS — the stories leading Sunday 29 November 2026",
-           font=font(SANS, 11), fill=GREY, anchor="ma")
-
-    img.save(OUT, "PNG", optimize=True)
+    # ---- footer: where the day's news was checked ----
+    pen.text((512, 1010),
+             "Sources: Reuters · BBC · CNN · The Guardian · USGS — the stories "
+             "leading Sunday 29 November 2026",
+             font=load_font(SANS, 11), fill=MUTED, anchor="ma")
+    return page
 
 
 if __name__ == "__main__":
-    main()
-    print("wrote", OUT)
+    build_page().save()
+    print("wrote", TARGET)
